@@ -39,6 +39,8 @@ export default function App() {
 
       <footer>
         <small>React · Node (auth) · Spring Boot (tâches) · MongoDB · Redis</small>
+        <br />
+        <small className="version">Version N+1 — priorités des tâches</small>
       </footer>
     </div>
   );

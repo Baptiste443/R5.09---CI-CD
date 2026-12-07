@@ -90,6 +90,40 @@ list=$(curl -s -b "$COOKIES" "$BASE_URL/api/tasks")
 echo "$list" | grep -q "Tâche de test CI" \
   && record "lecture_taches" 0 "" || record "lecture_taches" 1 "réponse: $list"
 
+# --- VERSION N+1 : priorité des tâches ---------------------------------------
+# 5b. Une tâche sans priorité explicite est MEDIUM par défaut
+echo "$created" | grep -q '"priority":"MEDIUM"' \
+  && record "priorite_par_defaut_medium" 0 "" \
+  || record "priorite_par_defaut_medium" 1 "réponse: $created"
+
+# 5c. Création avec priorité HIGH
+high=$(curl -s -b "$COOKIES" -H 'Content-Type: application/json' \
+  -d '{"title":"Tâche urgente CI","priority":"HIGH"}' "$BASE_URL/api/tasks")
+echo "$high" | grep -q '"priority":"HIGH"' \
+  && record "creation_priorite_haute" 0 "" || record "creation_priorite_haute" 1 "réponse: $high"
+
+# 5d. La liste est triée : la tâche HIGH arrive en premier
+list=$(curl -s -b "$COOKIES" "$BASE_URL/api/tasks")
+# (positions dans la réponse JSON ; awk est portable macOS/Linux)
+p_high=$(awk -v s="$list" 'BEGIN{print index(s,"Tâche urgente CI")}')
+p_med=$(awk -v s="$list" 'BEGIN{print index(s,"Tâche de test CI")}')
+[ "$p_high" -gt 0 ] && [ "$p_high" -lt "$p_med" ] \
+  && record "tri_par_priorite" 0 "" || record "tri_par_priorite" 1 "réponse: $list"
+
+# 5e. Filtre ?priority=HIGH : uniquement la tâche urgente
+filtered=$(curl -s -b "$COOKIES" "$BASE_URL/api/tasks?priority=HIGH")
+if echo "$filtered" | grep -q "Tâche urgente CI" && ! echo "$filtered" | grep -q "Tâche de test CI"; then
+  record "filtre_priorite" 0 ""
+else
+  record "filtre_priorite" 1 "réponse: $filtered"
+fi
+
+# 5f. Une priorité inconnue est refusée (400)
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -H 'Content-Type: application/json' \
+  -d '{"title":"x","priority":"URGENT"}' "$BASE_URL/api/tasks")
+[ "$code" = "400" ] && record "priorite_invalide_refusee" 0 "" \
+  || record "priorite_invalide_refusee" 1 "attendu 400, reçu $code"
+
 # --- 6. Un appel /api SANS session doit être refusé (401) ------------------
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/api/tasks")
 [ "$code" = "401" ] && record "acces_refuse_sans_session" 0 "" \

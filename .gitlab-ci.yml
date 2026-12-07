@@ -11,6 +11,7 @@
 #   • séparation des rôles : le cluster (namespace, secrets mongo-secret / regcred,
 #     Deployments bleu/vert) est préparé À LA MAIN par l'administrateur ; le
 #     pipeline ne fait que déployer, sans aucun secret applicatif ni droit cluster
+#   • rapports : JUnit (unit + intégration), couverture JaCoCo, SAST, secrets
 #   • déploiement Kubernetes : rolling update + rollback automatique + Blue/Green
 #
 # Runners attendus (tags) : shell , docker , k8s
@@ -24,6 +25,17 @@ stages:
   - build
   - test
   - deploy
+
+# Analyses de sécurité fournies par GitLab (gratuites) : rapports SAST et
+# détection de secrets, téléchargeables depuis le pipeline.
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+# Nos runners n'acceptent que les jobs taggés : les jobs des templates
+# ci-dessus (sans tag) iront sur le runner docker.
+default:
+  tags: [docker]
 
 variables:
   IMAGE_TAG: "$CI_COMMIT_SHORT_SHA"
@@ -87,10 +99,20 @@ test:unit:
   script:
     - cd task-service
     - mvn -B test
+    # Pourcentage de couverture (instructions) lu par GitLab via « coverage: »
+    - |
+      awk -F, 'NR>1{m+=$4;c+=$5} END{printf "Coverage: %.1f%%\n", 100*c/(m+c)}' target/site/jacoco/jacoco.csv
+  coverage: '/Coverage: \d+\.\d+%/'
   artifacts:
     when: always
     reports:
       junit: task-service/target/surefire-reports/TEST-*.xml
+      # Lignes couvertes / non couvertes affichées dans le diff des merge requests
+      coverage_report:
+        coverage_format: jacoco
+        path: task-service/target/site/jacoco/jacoco.xml
+    paths:
+      - task-service/target/site/jacoco/      # rapport HTML navigable
     expire_in: 1 week
 
 # 2b. Test d'intégration sur l'executor SHELL : la stack monte via docker compose

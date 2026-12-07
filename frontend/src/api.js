@@ -33,8 +33,10 @@ export const auth = {
 
 // --- Task-service (Spring Boot) ---
 export const tasks = {
-  list: () => request("/api/tasks"),
-  create: (title) => request("/api/tasks", { method: "POST", body: JSON.stringify({ title }) }),
+  // VERSION N+1 : filtre et champ « priority » (LOW | MEDIUM | HIGH)
+  list: (priority) => request(priority ? `/api/tasks?priority=${priority}` : "/api/tasks"),
+  create: (title, priority) =>
+    request("/api/tasks", { method: "POST", body: JSON.stringify({ title, priority }) }),
   update: (id, patch) =>
     request(`/api/tasks/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
   remove: (id) => request(`/api/tasks/${id}`, { method: "DELETE" }),

@@ -92,3 +92,43 @@ button:hover { background: var(--primary-dark); }
 .switch a { color: var(--primary); }
 
 footer { margin-top: 24px; text-align: center; color: var(--muted); }
+
+/* --- VERSION N+1 : priorités ------------------------------------------- */
+.add-form select {
+  padding: 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.95rem;
+  background: #fff;
+}
+
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.filters button {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 4px 12px;
+  font-size: 0.85rem;
+  border-radius: 999px;
+}
+.filters button.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+.prio {
+  flex-shrink: 0;
+  border: none;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.prio-HIGH   { background: #fee2e2; color: #b91c1c; }
+.prio-MEDIUM { background: #fef3c7; color: #92400e; }
+.prio-LOW    { background: #e0f2fe; color: #075985; }
+.prio:hover  { filter: brightness(0.95); background-image: none; }
+.prio-HIGH:hover   { background: #fecaca; }
+.prio-MEDIUM:hover { background: #fde68a; }
+.prio-LOW:hover    { background: #bae6fd; }
+
+.task-actions { display: flex; align-items: center; gap: 6px; }
+.version { color: var(--primary); font-weight: 600; }
