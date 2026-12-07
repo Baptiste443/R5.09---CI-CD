@@ -1,0 +1,193 @@
+# =====================================================================
+# Pipeline CI/CD « tous les préceptes » — Todo DevOps
+#
+# Cible : exécution LOCALE sur un portable (GitLab + cluster k3d + 3 runners).
+# Illustre concrètement :
+#   • 3 executors : shell (test d'intégration), docker (unitaire + dind), kubernetes (Kaniko + déploiement)
+#   • build d'images : Docker-in-Docker (dind) ET Kaniko (rootless)
+#   • GitLab Container Registry (images versionnées par commit)
+#   • cache (.m2 Maven)  vs  artifacts (JUnit, dotenv)
+#   • rules / when: manual
+#   • séparation des rôles : le cluster (namespace, secrets mongo-secret / regcred,
+#     Deployments bleu/vert) est préparé À LA MAIN par l'administrateur ; le
+#     pipeline ne fait que déployer, sans aucun secret applicatif ni droit cluster
+#   • déploiement Kubernetes : rolling update + rollback automatique + Blue/Green
+#
+# Runners attendus (tags) : shell , docker , k8s
+#
+# BRANCHE « windows » : même pipeline, hôte Windows. Seul le runner shell change
+# (gitlab-runner.exe, jobs en PowerShell) : voir test:integration.
+# Les jobs docker / k8s tournent dans des conteneurs Linux, identiques au Mac.
+# =====================================================================
+
+stages:
+  - build
+  - test
+  - deploy
+
+variables:
+  IMAGE_TAG: "$CI_COMMIT_SHORT_SHA"
+  REGISTRY_IMAGE: "$CI_REGISTRY_IMAGE"
+
+# =====================================================================
+# BUILD — deux techniques de construction d'images dans un runner
+# =====================================================================
+
+# 1a. dind (Docker-in-Docker) sur l'executor DOCKER : construit le frontend.
+build:dind:frontend:
+  stage: build
+  tags: [docker]
+  image: docker:27
+  services:
+    - name: docker:27-dind
+      # Registry GitLab local en HTTP : le démon dind doit l'accepter.
+      # (valeur en dur : GitLab ne développe pas les variables dans services:command)
+      command: ["--insecure-registry=host.docker.internal:5050"]
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - docker build -t "$REGISTRY_IMAGE/frontend:$IMAGE_TAG" ./frontend
+    - docker push "$REGISTRY_IMAGE/frontend:$IMAGE_TAG"
+
+# 1b. Kaniko (rootless, sans démon Docker) sur l'executor KUBERNETES :
+#     construit les deux back-ends. Recommandé en environnement k8s.
+build:kaniko:backends:
+  stage: build
+  tags: [k8s]
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  script:
+    - mkdir -p /kaniko/.docker
+    - |
+      AUTH=$(printf "%s:%s" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')
+      echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$AUTH\"}}}" > /kaniko/.docker/config.json
+    # --insecure : Registry local en HTTP (pas de TLS)
+    - /kaniko/executor --context "$CI_PROJECT_DIR/auth-service" --dockerfile "$CI_PROJECT_DIR/auth-service/Dockerfile" --destination "$REGISTRY_IMAGE/auth-service:$IMAGE_TAG" --insecure
+    - /kaniko/executor --context "$CI_PROJECT_DIR/task-service" --dockerfile "$CI_PROJECT_DIR/task-service/Dockerfile" --destination "$REGISTRY_IMAGE/task-service:$IMAGE_TAG" --insecure
+
+# =====================================================================
+# TEST
+# =====================================================================
+
+# 2a. Test unitaire sur l'executor DOCKER (mot-clé image: respecté).
+#     CACHE : le dépôt Maven .m2 est conservé entre pipelines.
+#     ARTIFACT : rapport JUnit remonté dans GitLab.
+test:unit:
+  stage: test
+  tags: [docker]
+  image: maven:3.9-eclipse-temurin-21
+  variables:
+    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  cache:
+    key: "maven-$CI_COMMIT_REF_SLUG"
+    paths:
+      - .m2/repository
+  script:
+    - cd task-service
+    - mvn -B test
+  artifacts:
+    when: always
+    reports:
+      junit: task-service/target/surefire-reports/TEST-*.xml
+    expire_in: 1 week
+
+# 2b. Test d'intégration sur l'executor SHELL : la stack monte via docker compose
+#     et le parcours register -> me -> create task fonctionne (partage de session).
+#     VARIANTE WINDOWS (branche « windows ») : le runner shell est un
+#     gitlab-runner.exe dont les jobs s'exécutent en PowerShell, d'où la syntaxe
+#     $env:VAR. Le test de fumée (bash) est lancé avec le bash de Git for Windows.
+test:integration:
+  stage: test
+  tags: [shell]
+  variables:
+    COMPOSE_PROJECT_NAME: "todo-test"
+    FRONTEND_PORT: "8082"
+  script:
+    # Base de test jetable : mot de passe aléatoire, détruit avec la stack.
+    - $env:MONGO_PASSWORD = [guid]::NewGuid().ToString("N")
+    - docker login -u "$env:CI_REGISTRY_USER" -p "$env:CI_REGISTRY_PASSWORD" "$env:CI_REGISTRY"
+    - docker compose pull
+    # --wait : rend la main quand les healthchecks des services sont au vert
+    - docker compose up -d --wait
+    - $env:BASE_URL = "http://localhost:8082"
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ci/smoke-test.ps1
+  after_script:
+    # les variables du job (COMPOSE_PROJECT_NAME, FRONTEND_PORT) restent définies ici
+    # (nouveau shell : MONGO_PASSWORD doit juste exister pour lire le compose)
+    - $env:MONGO_PASSWORD = "x"
+    - docker compose down -v
+  artifacts:
+    when: always
+    reports:
+      junit: reports/smoke-junit.xml
+    paths:
+      - reports/
+    expire_in: 1 week
+
+# =====================================================================
+# DEPLOY — Kubernetes : rolling update + rollback automatique
+#     Déclenché automatiquement au commit sur la branche par défaut.
+# =====================================================================
+deploy:k8s:
+  stage: deploy
+  tags: [k8s]
+  image: alpine/k8s:1.31.0
+  script:
+    - chmod +x scripts/*.sh
+    - ./scripts/k8s-deploy.sh
+  environment:
+    name: production
+    url: http://localhost:8081
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+# 3b. Bascule BLUE/GREEN de task-service (manuel : bouton dans GitLab).
+deploy:bluegreen:
+  stage: deploy
+  tags: [k8s]
+  image: alpine/k8s:1.31.0
+  script:
+    - chmod +x scripts/*.sh
+    - ./scripts/bluegreen-switch.sh
+  environment:
+    name: production
+    url: http://localhost:8081
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+  allow_failure: true
+
+# 3c. ROLLBACK Blue/Green (manuel) : rebascule instantanée vers le groupe précédent.
+rollback:bluegreen:
+  stage: deploy
+  tags: [k8s]
+  image: alpine/k8s:1.31.0
+  script:
+    - chmod +x scripts/*.sh
+    - ./scripts/bluegreen-rollback.sh
+  environment:
+    name: production
+    url: http://localhost:8081
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+  allow_failure: true
+
+# 3d. ROLLBACK manuel (Kubernetes) : revient à la révision précédente.
+rollback:k8s:
+  stage: deploy
+  tags: [k8s]
+  image: alpine/k8s:1.31.0
+  script:
+    - kubectl -n todo rollout undo deploy/task-service
+    - kubectl -n todo rollout undo deploy/auth-service
+    - kubectl -n todo rollout undo deploy/frontend
+  environment:
+    name: production
+    url: http://localhost:8081
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+  allow_failure: true

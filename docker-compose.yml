@@ -1,0 +1,102 @@
+# Orchestration de l'application multi-tiers
+#
+#   frontend (React/Nginx)  ─┬─►  auth-service (Node)   ─┐
+#         :8081/:80          │                            ├─►  MongoDB (données)
+#                            └─►  task-service (Spring)  ─┤
+#                                                         └─►  Redis (sessions partagées)
+#
+# Deux usages du même fichier :
+#   • Local  :  docker compose up --build            (construit puis lance)
+#   • CI/CD  :  REGISTRY_IMAGE=... IMAGE_TAG=...      (tire les images du Registry)
+#              docker compose pull && docker compose up -d
+#
+# Les images portent un nom paramétré : en local elles s'appellent todo/<svc>:latest,
+# en CI elles pointent vers le GitLab Container Registry avec le tag du commit.
+
+services:
+  # --- Base de données ------------------------------------------------------
+  mongo:
+    # 4.4 = dernière version de MongoDB compatible ARMv8.0 (Raspberry Pi 4).
+    # Les versions 5.0+ exigent ARMv8.2 et plantent sur Pi 4 (« Illegal Instruction »).
+    image: mongo:4.4
+    restart: unless-stopped
+    environment:
+      # Aucun mot de passe par défaut n'est commité : MONGO_PASSWORD doit être
+      # fourni (en CI, test:integration en génère un jetable ; à la main :
+      # MONGO_PASSWORD=... docker compose up -d).
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?MONGO_PASSWORD requis}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # « ping » est autorisé sans authentification, le healthcheck reste simple.
+      test: ["CMD", "mongo", "--quiet", "--eval", "db.runCommand({ ping: 1 })"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [appnet]
+
+  # --- Store de session déporté --------------------------------------------
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [appnet]
+
+  # --- Service d'authentification (Node.js) ---------------------------------
+  auth-service:
+    image: ${REGISTRY_IMAGE:-todo}/auth-service:${IMAGE_TAG:-latest}
+    build: ./auth-service
+    restart: unless-stopped
+    environment:
+      MONGO_URL: "mongodb://${MONGO_USER:-root}:${MONGO_PASSWORD:?MONGO_PASSWORD requis}@mongo:27017/todo?authSource=admin"
+      REDIS_URL: redis://redis:6379
+      SESSION_TTL: "3600"
+      PORT: "4000"
+      NODE_ENV: production
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [appnet]
+
+  # --- Service métier des tâches (Spring Boot) ------------------------------
+  task-service:
+    image: ${REGISTRY_IMAGE:-todo}/task-service:${IMAGE_TAG:-latest}
+    build: ./task-service
+    restart: unless-stopped
+    environment:
+      MONGO_URL: "mongodb://${MONGO_USER:-root}:${MONGO_PASSWORD:?MONGO_PASSWORD requis}@mongo:27017/todo?authSource=admin"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [appnet]
+
+  # --- Front-end React servi par Nginx --------------------------------------
+  frontend:
+    image: ${REGISTRY_IMAGE:-todo}/frontend:${IMAGE_TAG:-latest}
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      # Port hôte paramétrable : 8081 en prod, un autre port pour les tests isolés.
+      - "${FRONTEND_PORT:-8081}:80"
+    depends_on:
+      - auth-service
+      - task-service
+    networks: [appnet]
+
+volumes:
+  mongo-data:
+
+networks:
+  appnet:
+    driver: bridge

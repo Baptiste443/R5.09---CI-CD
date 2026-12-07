@@ -1,0 +1,21 @@
+# Node
+node_modules/
+npm-debug.log*
+
+# Java / Maven
+target/
+*.class
+
+# Front build
+frontend/dist/
+
+# Divers
+.DS_Store
+*.log
+.env
+
+# Secrets générés par infra/gitlab/bootstrap.sh
+infra/.secrets.env
+
+# Rapports générés par ci/smoke-test.sh
+reports/

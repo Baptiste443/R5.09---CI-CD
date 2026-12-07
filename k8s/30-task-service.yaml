@@ -1,0 +1,59 @@
+# task-service (Spring Boot) — Deployment + Service.
+# Stratégie par défaut : RollingUpdate. Le rollback se fait via
+# `kubectl rollout undo` (voir scripts/k8s-deploy.sh).
+#
+# Le Service sélectionne { app, track } : track=rolling = ce Deployment.
+# Le Blue/Green (k8s/bluegreen/, scripts/bluegreen-*.sh) bascule ce sélecteur
+# vers des pods bleu/vert ; un nouveau deploy:k8s le remet sur « rolling ».
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-service
+  namespace: todo
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels: { app: task-service }
+  template:
+    metadata:
+      labels: { app: task-service, track: rolling }
+    spec:
+      # Identifiants du Registry GitLab (secret créé par scripts/k8s-deploy.sh)
+      imagePullSecrets: [{ name: regcred }]
+      containers:
+        - name: task-service
+          image: ${REGISTRY_IMAGE}/task-service:${IMAGE_TAG}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: MONGO_URL
+              valueFrom:
+                secretKeyRef: { name: mongo-secret, key: MONGO_URL }
+            - name: REDIS_HOST
+              value: "redis"
+            - name: REDIS_PORT
+              value: "6379"
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 40
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: task-service
+  namespace: todo
+spec:
+  selector: { app: task-service, track: rolling }
+  ports:
+    - port: 8080
+      targetPort: 8080

@@ -1,0 +1,24 @@
+# Valeurs Helm du runner Kubernetes (chart gitlab/gitlab-runner 0.93.0 = runner 19.4).
+# Le jeton (runnerToken) est passé à helm avec --set-string runnerToken=glrt-...
+gitlabUrl: http://host.docker.internal:8929
+concurrent: 4
+checkInterval: 3
+
+# RBAC du « manager » : lui permet de créer les pods de jobs dans son namespace.
+rbac:
+  create: true
+
+runners:
+  config: |
+    [[runners]]
+      [runners.kubernetes]
+        namespace = "gitlab-runner"
+        image = "alpine:3.20"
+        # Compte de service des pods de jobs (droits : infra/runners/rbac-ci-deployer.yaml)
+        service_account = "ci-deployer"
+        privileged = false
+        # Architecture des nœuds (arm64 sur Mac Apple Silicon, amd64 sur PC) :
+        # sert aussi à choisir la bonne image « helper » du runner.
+        # PC Windows = amd64 (sur un Mac Apple Silicon, mettre arm64).
+        [runners.kubernetes.node_selector]
+          "kubernetes.io/arch" = "amd64"

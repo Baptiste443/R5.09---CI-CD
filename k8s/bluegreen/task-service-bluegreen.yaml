@@ -1,0 +1,82 @@
+# Blue/Green pour task-service — deux Deployments « bleu » et « vert ».
+#
+# Principe :
+#   - le Service task-service (k8s/30-task-service.yaml) route vers UN seul
+#     groupe de pods grâce à son sélecteur { app, track } :
+#       app=task-service    + track=rolling     -> déploiement standard
+#       app=task-service-bg + track=blue|green  -> une des deux couleurs
+#   - scripts/bluegreen-switch.sh met la nouvelle version sur la couleur
+#     INACTIVE, attend qu'elle soit saine, puis bascule le sélecteur ;
+#   - scripts/bluegreen-rollback.sh rebascule instantanément vers le groupe
+#     précédent (toujours en ligne).
+#
+# Les pods bleu/vert ont app=task-service-bg (et non task-service) pour ne
+# jamais être sélectionnés par le Deployment standard.
+#
+# Créé UNE SEULE FOIS, à la main, par l'administrateur :
+#   kubectl apply -f k8s/bluegreen/task-service-bluegreen.yaml
+# Les deux couleurs démarrent éteintes (replicas 0). L'image « aucune-version »
+# n'est jamais tirée : bluegreen-switch.sh pose la vraie image (tag du commit)
+# avant d'allumer une couleur.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-service-blue
+  namespace: todo
+  labels: { app: task-service-bg, track: blue }
+spec:
+  replicas: 0
+  selector:
+    matchLabels: { app: task-service-bg, track: blue }
+  template:
+    metadata:
+      labels: { app: task-service-bg, track: blue }
+    spec:
+      imagePullSecrets: [{ name: regcred }]
+      containers:
+        - name: task-service
+          image: host.docker.internal:5050/root/todo-devops/task-service:aucune-version
+          ports: [{ containerPort: 8080 }]
+          env:
+            - name: MONGO_URL
+              valueFrom: { secretKeyRef: { name: mongo-secret, key: MONGO_URL } }
+            - name: REDIS_HOST
+              value: "redis"
+            - name: REDIS_PORT
+              value: "6379"
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-service-green
+  namespace: todo
+  labels: { app: task-service-bg, track: green }
+spec:
+  replicas: 0
+  selector:
+    matchLabels: { app: task-service-bg, track: green }
+  template:
+    metadata:
+      labels: { app: task-service-bg, track: green }
+    spec:
+      imagePullSecrets: [{ name: regcred }]
+      containers:
+        - name: task-service
+          image: host.docker.internal:5050/root/todo-devops/task-service:aucune-version
+          ports: [{ containerPort: 8080 }]
+          env:
+            - name: MONGO_URL
+              valueFrom: { secretKeyRef: { name: mongo-secret, key: MONGO_URL } }
+            - name: REDIS_HOST
+              value: "redis"
+            - name: REDIS_PORT
+              value: "6379"
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10

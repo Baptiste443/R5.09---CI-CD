@@ -1,0 +1,25 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: task-service
+  data:
+    mongodb:
+      uri: ${MONGO_URL:mongodb://localhost:27017/todo}
+    redis:
+      # Spring lit le MEME store de session que l'auth-service Node.
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+# Contrat de session partagé avec l'auth-service
+app:
+  session:
+    prefix: "session:"
+
+# Actuator : /actuator/health sert de healthcheck au pipeline et à docker-compose
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

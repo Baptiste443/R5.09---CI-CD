@@ -1,0 +1,6 @@
+# Configuration containerd des nœuds k3d : autorise le Registry GitLab en HTTP.
+# (L'authentification se fait par un imagePullSecret créé par scripts/k8s-deploy.sh.)
+mirrors:
+  "host.docker.internal:5050":
+    endpoint:
+      - "http://host.docker.internal:5050"

@@ -1,0 +1,39 @@
+# Droits Kubernetes des JOBS lancés par le runner k8s (pods dans gitlab-runner).
+#
+# Appliqué UNE FOIS, à la main, par l'administrateur du cluster.
+# Il crée les namespaces gitlab-runner et todo : le pipeline n'en crée aucun.
+#
+# Les jobs deploy:* tournent avec le ServiceAccount « ci-deployer » :
+#   - AUCUN droit au niveau du cluster ;
+#   - dans le namespace todo seulement : rôle « admin » intégré (deployments,
+#     services, secrets, pvc...).
+# Si le pipeline était compromis, il ne pourrait agir que dans todo.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gitlab-runner
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: todo
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-deployer
+  namespace: gitlab-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-deployer-admin
+  namespace: todo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+  - kind: ServiceAccount
+    name: ci-deployer
+    namespace: gitlab-runner

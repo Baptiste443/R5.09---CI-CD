@@ -1,0 +1,30 @@
+Architecture et fonctionnement
+
+Architecture globale : coordinateur GitLab Server vs agents d'exécution (GitLab Runners).
+
+Types d'executors : shell vs Docker vs Kubernetes (avantages de l'isolation par conteneur).
+
+Le moteur déclaratif .gitlab-ci.yml :
+
+Structure de base : stages, jobs, script, image.
+
+Gestion du cycle de vie des données : artifacts (passage inter-stages) vs cache (accélération inter-pipelines pour Maven/NPM/pip).
+
+Règles d'exécution conditionnelles : rules, only/except, when: manual.
+
+Sécurité et injection de configuration : variables CI/CD protégées/masquées (masked & protected)
+
+Déploiement automatisé et bonnes pratiques 
+
+Construction d'images dans un runner : Docker-in-Docker (dind) et alternatives sans privilèges (Kaniko).
+
+GitLab Container Registry : authentification automatique et stockage des images versionnées.
+
+Stratégies de déploiement : Rolling updates, Blue/Green et mécanismes de rollback en cas d'échec de santé (healthcheck).
+
+Image docker GitLab officielle (sur docker hub) : gitlab/gitlab-ce
+
+
+-Ajout avoir Un Metric Reports(etre alerté lors de potentiel bug du service deployé) pareil gerer les droits de consultation
+-Gerer les droit de Merge Request sur Gitlab sur la bracnhe main afin de decider qui peut deployer la pipelines
+-
