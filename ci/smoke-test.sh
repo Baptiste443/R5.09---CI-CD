@@ -97,8 +97,12 @@ echo "$created" | grep -q '"priority":"MEDIUM"' \
   || record "priorite_par_defaut_medium" 1 "réponse: $created"
 
 # 5c. Création avec priorité HIGH
-high=$(curl -s -b "$COOKIES" -H 'Content-Type: application/json' \
-  -d '{"title":"Tâche urgente CI","priority":"HIGH"}' "$BASE_URL/api/tasks")
+high=$(printf '%s' '{"title":"Tâche urgente CI","priority":"HIGH"}' | curl -s -b "$COOKIES" \
+  -H 'Content-Type: application/json; charset=utf-8' \
+  --data-binary @- "$BASE_URL/api/tasks")
+# high=$(curl -s -b "$COOKIES" \
+#   -H 'Content-Type: application/json; charset=utf-8' \
+#   -d '{"title":"Tâche urgente CI","priority":"HIGH"}' "$BASE_URL/api/tasks")
 echo "$high" | grep -q '"priority":"HIGH"' \
   && record "creation_priorite_haute" 0 "" || record "creation_priorite_haute" 1 "réponse: $high"
 
